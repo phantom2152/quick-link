@@ -1,13 +1,13 @@
 {
   "name": "quick-link",
-  "module": "index.ts",
+  "module": "src/index.ts",
   "type": "module",
   "private": true,
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "css": "tailwindcss -i ./src/input.css -o ./public/tailwind.css --minify",
-    "css:watch": "tailwindcss -i ./src/input.css -o ./public/tailwind.css --watch"
+    "css": "tailwindcss -i ./web/input.css -o ./public/tailwind.css --minify",
+    "css:watch": "tailwindcss -i ./web/input.css -o ./public/tailwind.css --watch"
   },
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.3",
@@ -18,8 +18,10 @@
     "typescript": "^5"
   },
   "dependencies": {
+    "@hono/zod-validator": "^0.9.1",
     "@libsql/client": "^0.15.15",
     "hono": "^4.11.3",
-    "nanoid": "^5.1.6"
+    "nanoid": "^5.1.6",
+    "zod": "^4.6.7"
   }
 }
