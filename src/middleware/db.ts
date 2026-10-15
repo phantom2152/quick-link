@@ -1,17 +1,15 @@
 import { createMiddleware } from "hono/factory";
 import type { AppEnv } from "../types";
-import { initDB } from "../lib/db";
+import { getDb, ensureSchema } from "../lib/db";
 
-let dbReady: Promise<unknown> | null = null;
+// Puts the shared client on the context as c.get("db")
+export const withDb = createMiddleware<AppEnv>(async (c, next) => {
+  c.set("db", getDb(c.env));
+  await next();
+});
 
-// Lazily creates the schema once per isolate; retries if the first attempt failed
-export const ensureSchema = createMiddleware<AppEnv>(async (c, next) => {
-  dbReady ??= initDB(c.env.TURSO_DATABASE_URL, c.env.TURSO_AUTH_TOKEN).catch(
-    (e) => {
-      dbReady = null;
-      throw e;
-    },
-  );
-  await dbReady;
+// Makes sure the table exists before any /api/* route touches it
+export const withSchema = createMiddleware<AppEnv>(async (c, next) => {
+  await ensureSchema(c.get("db"));
   await next();
 });

@@ -1,11 +1,62 @@
 import { Hono } from "hono";
 import type { Row } from "@libsql/client";
 import { nanoid } from "nanoid";
+import { z } from "zod";
+import { zValidator } from "@hono/zod-validator";
 import type { AppEnv } from "../types";
-import { getDb, findByUrl } from "../lib/db";
+import { findByUrl } from "../lib/db";
 import { resolveFilename } from "../lib/filename";
+import { badRequest } from "../lib/validate";
 
 const links = new Hono<AppEnv>();
+
+const createSchema = z.object({
+  url: z.preprocess(
+    (v) => (typeof v === "string" ? v.trim() : ""),
+    z
+      .string()
+      .min(1, "URL is required")
+      .max(2048, "URL too long")
+      .superRefine((u, ctx) => {
+        let parsed: URL;
+        try {
+          parsed = new URL(u);
+        } catch {
+          ctx.addIssue({ code: "custom", message: "Invalid URL" });
+          return;
+        }
+        if (!["http:", "https:"].includes(parsed.protocol)) {
+          ctx.addIssue({
+            code: "custom",
+            message: "Only http(s) URLs are allowed",
+          });
+        }
+      }),
+  ),
+});
+
+const IDS_MESSAGE = "ids must be 1-100 strings";
+const deleteSchema = z.object({
+  ids: z.preprocess(
+    (v) => (Array.isArray(v) ? [...new Set(v)] : []),
+    z.array(z.string().min(1).max(64)).min(1).max(100),
+  ),
+});
+
+// Missing/garbage -> default, otherwise clamp into [1, max]
+const clampedInt = (def: number, max: number) =>
+  z
+    .string()
+    .optional()
+    .transform((v) => {
+      const n = parseInt(v ?? "", 10);
+      return Number.isNaN(n) ? def : Math.min(max, Math.max(1, n));
+    });
+
+const listSchema = z.object({
+  page: clampedInt(1, Number.MAX_SAFE_INTEGER),
+  limit: clampedInt(50, 100),
+});
 
 function toResponse(r: Row, isExisting: boolean) {
   const filename = (r.filename as string) || "download.bin";
@@ -23,25 +74,12 @@ function toResponse(r: Row, isExisting: boolean) {
 }
 
 // API: Create transload link
-links.post("/api/create", async (c) => {
-  try {
-    const turso = getDb(c.env);
-
-    const body = await c.req.json().catch(() => null);
-    const url = typeof body?.url === "string" ? body.url.trim() : "";
-
-    if (!url) return c.json({ error: "URL is required" }, 400);
-    if (url.length > 2048) return c.json({ error: "URL too long" }, 400);
-
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      return c.json({ error: "Invalid URL" }, 400);
-    }
-    if (!["http:", "https:"].includes(parsed.protocol)) {
-      return c.json({ error: "Only http(s) URLs are allowed" }, 400);
-    }
+links.post(
+  "/api/create",
+  zValidator("json", createSchema, badRequest()),
+  async (c) => {
+    const turso = c.get("db");
+    const { url } = c.req.valid("json");
 
     // Dedupe
     const existing = await findByUrl(turso, url);
@@ -92,49 +130,32 @@ links.post("/api/create", async (c) => {
     if (!row) return c.json({ error: "Internal server error" }, 500);
 
     return c.json(toResponse(row, row.id !== id));
-  } catch (error) {
-    console.error("Error creating transload:", error);
-    return c.json({ error: "Internal server error" }, 500);
-  }
-});
+  },
+);
 
-links.post("/api/urls/delete", async (c) => {
-  try {
-    const body = await c.req.json().catch(() => null);
-    const ids: unknown[] = Array.isArray(body?.ids)
-      ? [...new Set(body.ids)]
-      : [];
-
-    const valid =
-      ids.length >= 1 &&
-      ids.length <= 100 &&
-      ids.every((x) => typeof x === "string" && x.length > 0 && x.length <= 64);
-    if (!valid) return c.json({ error: "ids must be 1-100 strings" }, 400);
-
-    const turso = getDb(c.env);
+links.post(
+  "/api/urls/delete",
+  zValidator("json", deleteSchema, badRequest(IDS_MESSAGE)),
+  async (c) => {
+    const turso = c.get("db");
+    const { ids } = c.req.valid("json") as { ids: string[] };
 
     const result = await turso.execute({
       sql: `DELETE FROM urls WHERE id IN (${ids.map(() => "?").join(",")})`,
-      args: ids as string[],
+      args: ids,
     });
 
     return c.json({ success: true, deleted: result.rowsAffected });
-  } catch (error) {
-    console.error("Error deleting URLs:", error);
-    return c.json({ error: "Internal server error" }, 500);
-  }
-});
+  },
+);
 
 // API: List all URLs (newest first, paginated)
-links.get("/api/urls", async (c) => {
-  try {
-    const turso = getDb(c.env);
-
-    const page = Math.max(1, parseInt(c.req.query("page") || "1"));
-    const limit = Math.min(
-      100,
-      Math.max(1, parseInt(c.req.query("limit") || "50")),
-    );
+links.get(
+  "/api/urls",
+  zValidator("query", listSchema, badRequest()),
+  async (c) => {
+    const turso = c.get("db");
+    const { page, limit } = c.req.valid("query");
     const offset = (page - 1) * limit;
 
     const [rows, countResult] = await Promise.all([
@@ -157,33 +178,24 @@ links.get("/api/urls", async (c) => {
       limit,
       pages: Math.ceil(total / limit),
     });
-  } catch (error) {
-    console.error("Error listing URLs:", error);
-    return c.json({ error: "Internal server error" }, 500);
-  }
-});
+  },
+);
 
 // API: Get link info
 links.get("/api/info/:id", async (c) => {
-  try {
-    const turso = getDb(c.env);
+  const turso = c.get("db");
+  const { id } = c.req.param();
 
-    const { id } = c.req.param();
+  const result = await turso.execute({
+    sql: "SELECT * FROM urls WHERE id = ?",
+    args: [id],
+  });
 
-    const result = await turso.execute({
-      sql: "SELECT * FROM urls WHERE id = ?",
-      args: [id],
-    });
-
-    if (result.rows.length === 0) {
-      return c.json({ error: "Not found" }, 404);
-    }
-
-    return c.json(result.rows[0]);
-  } catch (error) {
-    console.error("Error fetching info:", error);
-    return c.json({ error: "Internal server error" }, 500);
+  if (result.rows.length === 0) {
+    return c.json({ error: "Not found" }, 404);
   }
+
+  return c.json(result.rows[0]);
 });
 
 export default links;

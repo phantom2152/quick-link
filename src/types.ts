@@ -1,3 +1,5 @@
+import type { Client } from "@libsql/client";
+
 export type Bindings = {
   TURSO_DATABASE_URL: string;
   TURSO_AUTH_TOKEN: string;
@@ -8,4 +10,8 @@ export type Bindings = {
   };
 };
 
-export type AppEnv = { Bindings: Bindings };
+export type Variables = {
+  db: Client;
+};
+
+export type AppEnv = { Bindings: Bindings; Variables: Variables };
