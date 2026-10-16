@@ -42,6 +42,10 @@ auth.post("/api/login", async (c) => {
   return c.json({ success: true });
 });
 
+// Behind requireAuth, so it's 200 when logged in and 401 otherwise.
+// The frontend calls this on load to decide between the app and the login screen.
+auth.get("/api/me", (c) => c.json({ authenticated: true }));
+
 auth.post("/api/logout", (c) => {
   deleteCookie(c, COOKIE_NAME, { path: "/" });
   return c.json({ success: true });
