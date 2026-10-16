@@ -56,7 +56,14 @@ const clampedInt = (def: number, max: number) =>
 const listSchema = z.object({
   page: clampedInt(1, Number.MAX_SAFE_INTEGER),
   limit: clampedInt(50, 100),
+  q: z
+    .string()
+    .optional()
+    .transform((v) => (v ?? "").trim().slice(0, 100)),
 });
+
+// Escape LIKE wildcards so a search for "100%" or "a_b" is taken literally
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, "\\$&");
 
 function toResponse(r: Row, isExisting: boolean) {
   const filename = (r.filename as string) || "download.bin";
@@ -149,24 +156,34 @@ links.post(
   },
 );
 
-// API: List all URLs (newest first, paginated)
+// API: List URLs (newest first, paginated, optional ?q= filter on name or URL/host)
 links.get(
   "/api/urls",
   zValidator("query", listSchema, badRequest()),
   async (c) => {
     const turso = c.get("db");
-    const { page, limit } = c.req.valid("query");
+    const { page, limit, q } = c.req.valid("query");
     const offset = (page - 1) * limit;
+
+    // LIKE is case-insensitive for ASCII in SQLite
+    const where = q
+      ? "WHERE (filename LIKE ? ESCAPE '\\' OR original_url LIKE ? ESCAPE '\\')"
+      : "";
+    const filterArgs = q ? [`%${escapeLike(q)}%`, `%${escapeLike(q)}%`] : [];
 
     const [rows, countResult] = await Promise.all([
       turso.execute({
         sql: `SELECT id, original_url, content_type, content_length, filename, created_at
               FROM urls
+              ${where}
               ORDER BY created_at DESC
               LIMIT ? OFFSET ?`,
-        args: [limit, offset],
+        args: [...filterArgs, limit, offset],
       }),
-      turso.execute("SELECT COUNT(*) as total FROM urls"),
+      turso.execute({
+        sql: `SELECT COUNT(*) as total FROM urls ${where}`,
+        args: filterArgs,
+      }),
     ]);
 
     const total = Number(countResult.rows[0]?.total ?? 0);
