@@ -4,11 +4,12 @@
   "type": "module",
   "private": true,
   "scripts": {
-     "build": "bun build.ts",
-     "dev": "bun build.ts && wrangler dev",
-     "dev:web": "bun build.ts --watch",
-     "deploy": "bun build.ts && wrangler deploy"
-   },
+    "build": "bun build.ts",
+    "dev": "bun build.ts && wrangler dev",
+    "dev:web": "bun build.ts --watch",
+    "deploy": "bun build.ts && wrangler deploy",
+    "typecheck": "bun check"
+  },
   "devDependencies": {
     "@types/bun": "latest",
     "@types/react": "^19.3.0",
